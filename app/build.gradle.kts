@@ -9,6 +9,18 @@ android {
     namespace = "com.raival.compose.file.explorer"
     compileSdk = 36
 
+    signingConfigs {
+        create("release") {
+            val releaseKeystore = System.getenv("RELEASE_SIGNING_KEYSTORE")
+            if (!releaseKeystore.isNullOrBlank()) {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("RELEASE_SIGNING_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("RELEASE_SIGNING_KEY_ALIAS")
+                keyPassword = System.getenv("RELEASE_SIGNING_KEY_PASSWORD")
+            }
+        }
+    }
+
     defaultConfig {
         applicationId = "com.raival.compose.file.explorer"
         minSdk = 26
@@ -24,6 +36,9 @@ android {
 
     buildTypes {
         release {
+            if (!System.getenv("RELEASE_SIGNING_KEYSTORE").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

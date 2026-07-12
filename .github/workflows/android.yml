@@ -1,54 +1,87 @@
-name: Android CI
+name: Build and Publish APK on Updates
 
 on:
   push:
-    paths:
-      - '.github/workflows/android.yml'
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle'
-      - 'gradle.properties'
-      - 'gradlew'
-      - 'gradlew.bat'
-      - 'public-stable-ids.txt'
-      - 'settings.gradle'
-  pull_request:
-    paths:
-      - '.github/workflows/android.yml'
-      - 'app/**'
-      - 'gradle/**'
-      - 'build.gradle'
-      - 'gradle.properties'
-      - 'gradlew'
-      - 'gradlew.bat'
-      - 'public-stable-ids.txt'
-      - 'settings.gradle'
+    branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - '.github/**'
   workflow_dispatch:
+  release:
+    types: [published]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    name: Build release APK
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
+    permissions:
+      contents: write
+    env:
+      RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+      RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+      RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+      RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
 
-      - name: Set up Eclipse Temurin JDK 21.0.6
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
-          java-version: '21.0.6'
-          distribution: 'temurin'
+          distribution: temurin
+          java-version: '21'
           cache: gradle
 
-      - name: Grant execute permissions for gradlew
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      - name: Build release apk
-        uses: gradle/gradle-build-action@v2
-        with:
-          arguments: assembleRelease
+      - name: Validate release signing secrets
+        run: |
+          test -n "$RELEASE_KEYSTORE_BASE64"
+          test -n "$RELEASE_KEYSTORE_PASSWORD"
+          test -n "$RELEASE_KEY_ALIAS"
+          test -n "$RELEASE_KEY_PASSWORD"
 
-      - name: Upload APK
+      - name: Decode release keystore
+        run: |
+          echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$HOME/release.keystore"
+          echo "RELEASE_SIGNING_KEYSTORE=$HOME/release.keystore" >> "$GITHUB_ENV"
+          echo "RELEASE_SIGNING_KEYSTORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "RELEASE_SIGNING_KEY_ALIAS=$RELEASE_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "RELEASE_SIGNING_KEY_PASSWORD=$RELEASE_KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease
+
+      - name: Compute short sha
+        run: echo "SHORT_SHA=$(git rev-parse --short "$GITHUB_SHA")" >> "$GITHUB_ENV"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: apk-release
-          path: app/build/outputs/apk/release
+          path: app/build/outputs/apk/release/*.apk
+
+      - name: Publish APK to GitHub Release
+        uses: ncipollo/release-action@v1
+        with:
+          tag: sha-${{ env.SHORT_SHA }}
+          name: "Build sha-${{ env.SHORT_SHA }}"
+          commit: ${{ github.sha }}
+          artifacts: app/build/outputs/apk/release/*.apk
+          artifactContentType: application/vnd.android.package-archive
+          allowUpdates: true
+          replacesArtifacts: true
+          makeLatest: true
